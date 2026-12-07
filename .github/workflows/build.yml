@@ -1,0 +1,90 @@
+name: build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 330
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      # Private-repo runners are small: trade some speed of the binary for build time and RAM.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_DEBUG: "none"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: ./.github/actions/setup-msvc-env
+        with:
+          target: x86_64-pc-windows-msvc
+      - uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: codex-rs
+          cache-on-failure: true
+      - name: Build
+        shell: bash
+        working-directory: codex-rs
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo build --release --target "$TARGET" \
+            --bin ldex --bin codex-code-mode-host \
+            --bin codex-windows-sandbox-setup --bin codex-command-runner
+      - name: Package for npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pkg/bin pkg/vendor
+          for b in ldex codex-code-mode-host codex-windows-sandbox-setup codex-command-runner; do
+            cp "codex-rs/target/$TARGET/release/$b.exe" pkg/vendor/
+          done
+          cp LICENSE NOTICE pkg/
+          cat > pkg/bin/ldex.js <<'EOF'
+          #!/usr/bin/env node
+          const { spawnSync } = require("node:child_process");
+          const path = require("node:path");
+          const exe = path.join(__dirname, "..", "vendor", "ldex.exe");
+          // Ctrl+C reaches the native process through the console; keep Node alive until it exits.
+          process.on("SIGINT", () => {});
+          const result = spawnSync(exe, process.argv.slice(2), { stdio: "inherit" });
+          if (result.error) throw result.error;
+          process.exit(result.status ?? 1);
+          EOF
+          cat > pkg/package.json <<EOF
+          {
+            "name": "ldex",
+            "version": "0.1.${GITHUB_RUN_NUMBER}",
+            "license": "Apache-2.0",
+            "os": ["win32"],
+            "cpu": ["x64"],
+            "bin": { "ldex": "bin/ldex.js" },
+            "files": ["bin", "vendor"]
+          }
+          EOF
+          cd pkg
+          npm pack
+          mv ldex-*.tgz ../ldex.tgz
+      - name: Smoke test
+        shell: bash
+        run: |
+          npm install -g ./ldex.tgz
+          ldex --version
+          ldex --help
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.${GITHUB_RUN_NUMBER}" ldex.tgz \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Ldex 0.1.${GITHUB_RUN_NUMBER}" --notes "Windows x64" --latest
