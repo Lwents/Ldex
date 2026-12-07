@@ -281,6 +281,7 @@ mod ide_context;
 use self::ide_context::IdeContextState;
 mod input_queue;
 mod provider_error;
+mod proxy_setup;
 mod reconnect;
 use self::input_queue::InputQueueState;
 mod image_submission;

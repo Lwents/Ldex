@@ -73,6 +73,11 @@ pub(super) async fn run_main_inner(
     };
     #[cfg(not(windows))]
     let elevated_warning: Option<&str> = None;
+    // Ldex ships without the package layout the shared background server needs, and must not
+    // borrow another Codex install's server, so it runs embedded unless given --remote.
+    if explicit_remote_endpoint.is_none() {
+        cli.no_daemon = true;
+    }
     let strict_config = cli.strict_config;
     if cli.shared.worktree {
         if explicit_remote_endpoint.is_some() {

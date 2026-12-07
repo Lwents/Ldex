@@ -10,7 +10,8 @@ Xong sẽ có file `ldex.tgz` trong Releases.
 ## Cài / cập nhật (Windows x64)
 
 ```powershell
-gh release download -R Lwents/Ldex -p ldex.tgz -D $env:TEMP --clobber
-npm install -g "$env:TEMP\ldex.tgz"
+npm install -g https://github.com/Lwents/Ldex/releases/latest/download/ldex.tgz
 ldex
 ```
+
+Trong `ldex`, gõ `/proxy` để nhập URL proxy, API key và model; `/proxy off` để bỏ.

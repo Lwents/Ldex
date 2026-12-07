@@ -51,6 +51,7 @@ pub(crate) struct CustomPromptView {
     on_submit: PromptSubmitted,
     submit_label: &'static str,
     preserve_whitespace: bool,
+    masked: bool,
     dismiss_after_child_accept: bool,
 
     // UI state
@@ -83,6 +84,7 @@ impl CustomPromptView {
             on_submit,
             submit_label: "submit",
             preserve_whitespace: false,
+            masked: false,
             dismiss_after_child_accept: false,
             textarea,
             textarea_state: RefCell::new(TextAreaState::default()),
@@ -97,6 +99,12 @@ impl CustomPromptView {
     pub(crate) fn with_child_flow(mut self, submit_label: &'static str) -> Self {
         self.submit_label = submit_label;
         self.dismiss_after_child_accept = true;
+        self
+    }
+
+    /// Show `*` instead of the typed text, for secrets.
+    pub(crate) fn masked(mut self) -> Self {
+        self.masked = true;
         self
     }
 

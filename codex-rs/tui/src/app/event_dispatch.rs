@@ -1701,6 +1701,23 @@ impl App {
             AppEvent::PetDisabled => {
                 self.handle_pet_disabled(tui).await;
             }
+            AppEvent::OpenProxyKeyPrompt { base_url } => {
+                self.chat_widget.open_proxy_key_prompt(base_url);
+            }
+            AppEvent::OpenProxyModelPrompt { base_url, api_key } => {
+                self.chat_widget
+                    .open_proxy_model_prompt(base_url, api_key);
+            }
+            AppEvent::SaveProxy {
+                base_url,
+                api_key,
+                model,
+            } => {
+                self.save_proxy(base_url, api_key, model).await;
+            }
+            AppEvent::DisableProxy => {
+                self.disable_proxy().await;
+            }
             AppEvent::PetPreviewRequested { pet_id } => {
                 self.chat_widget.start_pet_picker_preview(pet_id);
             }

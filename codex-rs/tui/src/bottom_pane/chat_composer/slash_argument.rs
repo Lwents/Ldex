@@ -43,7 +43,7 @@ pub(super) fn choices(command: SlashCommand) -> &'static [&'static str] {
         SlashCommand::Keymap => &["debug"],
         SlashCommand::Goal => &["clear", "edit", "pause", "resume"],
         SlashCommand::Mcp => &["verbose", "login"],
-        SlashCommand::Pets => &["off"],
+        SlashCommand::Pets | SlashCommand::Proxy => &["off"],
         _ => &[],
     }
 }

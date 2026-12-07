@@ -648,6 +648,9 @@ impl ChatWidget {
             SlashCommand::Pets => {
                 self.open_pets_picker();
             }
+            SlashCommand::Proxy => {
+                self.open_proxy_url_prompt();
+            }
             SlashCommand::Ps => {
                 self.add_ps_output();
             }
@@ -1219,6 +1222,12 @@ impl ChatWidget {
             {
                 self.app_event_tx.send(AppEvent::PetDisabled);
             }
+            SlashCommand::Proxy if trimmed.eq_ignore_ascii_case("off") => {
+                self.app_event_tx.send(AppEvent::DisableProxy);
+            }
+            SlashCommand::Proxy if !trimmed.is_empty() => {
+                self.add_error_message("Usage: /proxy or /proxy off".to_string());
+            }
             SlashCommand::Pets if !trimmed.is_empty() => {
                 self.select_pet_by_id(args);
             }
@@ -1454,7 +1463,8 @@ impl ChatWidget {
             | SlashCommand::Config
             | SlashCommand::Theme
             | SlashCommand::Tui
-            | SlashCommand::Pets => QueueDrain::Stop,
+            | SlashCommand::Pets
+            | SlashCommand::Proxy => QueueDrain::Stop,
         }
     }
 

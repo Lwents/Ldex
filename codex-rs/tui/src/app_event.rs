@@ -363,6 +363,16 @@ impl std::fmt::Debug for OriginRequestHandle {
     }
 }
 
+/// API key typed into `/proxy`; `Debug` hides it so event logs never contain it.
+#[derive(Clone)]
+pub(crate) struct ProxyApiKey(pub(crate) String);
+
+impl std::fmt::Debug for ProxyApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, IntoStaticStr)]
 pub(crate) enum AppEvent {
@@ -1184,6 +1194,27 @@ pub(crate) enum AppEvent {
 
     /// Persist terminal pets as disabled and remove the ambient pet.
     PetDisabled,
+
+    /// `/proxy` step 2: ask for the API key.
+    OpenProxyKeyPrompt {
+        base_url: String,
+    },
+
+    /// `/proxy` step 3: ask for the model.
+    OpenProxyModelPrompt {
+        base_url: String,
+        api_key: ProxyApiKey,
+    },
+
+    /// Write the `/proxy` answers to config.toml.
+    SaveProxy {
+        base_url: String,
+        api_key: ProxyApiKey,
+        model: String,
+    },
+
+    /// Stop using the proxy provider.
+    DisableProxy,
 
     /// Start loading the side preview for the pet picker.
     PetPreviewRequested {
