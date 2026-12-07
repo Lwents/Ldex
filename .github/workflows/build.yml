@@ -37,6 +37,8 @@ jobs:
         working-directory: codex-rs
         run: |
           rustup show active-toolchain || rustup toolchain install
+          # rust-cache keeps v8's build-script result but drops the static library it copied.
+          cargo clean --release --target "$TARGET" -p v8
           cargo build --release --target "$TARGET" \
             --bin ldex --bin codex-code-mode-host \
             --bin codex-windows-sandbox-setup --bin codex-command-runner
