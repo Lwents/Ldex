@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -82,11 +82,10 @@ jobs:
           npm install -g ./ldex.tgz
           ldex --version
           ldex --help
-      - name: Publish release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v0.1.${GITHUB_RUN_NUMBER}" ldex.tgz \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Ldex 0.1.${GITHUB_RUN_NUMBER}" --notes "Windows x64" --latest
+      - name: Upload Windows package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ldex-windows-x64
+          path: ldex.tgz
+          if-no-files-found: error
+          compression-level: 0
