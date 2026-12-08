@@ -17,6 +17,7 @@ use crate::tools::handlers::ENVIRONMENT_ID_DESCRIPTION;
 use crate::tools::handlers::EnvironmentInfoHandler;
 use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
+use crate::tools::handlers::FileInspectionTool;
 use crate::tools::handlers::GetContextRemainingHandler;
 use crate::tools::handlers::LEGACY_ENVIRONMENT_ID_DESCRIPTION;
 use crate::tools::handlers::ListAvailablePluginsToInstallHandler;
@@ -1627,6 +1628,13 @@ fn add_core_utility_tools(
             candidates.tools.clone(),
             candidates.presentation,
         ));
+    }
+
+    if environment_mode.has_environment() {
+        let environment_id_description = context.executor_environment_id_description();
+        for tool in FileInspectionTool::ALL {
+            registry.add(tool.with_environment_description(environment_id_description));
+        }
     }
 
     if context.model_info.apply_patch_tool_type.is_some() {

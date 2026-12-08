@@ -104,6 +104,7 @@ impl PreparedExecCommand {
                 },
                 configured_shell,
                 command_platform,
+                (!environment.environment().is_remote()).then_some((environment.cwd(), &self.cwd)),
             )
             .await;
 

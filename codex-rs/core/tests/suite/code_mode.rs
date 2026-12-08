@@ -123,7 +123,6 @@ use image::ImageFormat;
 use image::ImageReader;
 use image::Rgba;
 use image::codecs::png::PngEncoder;
-use image::metadata::Orientation;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -7384,22 +7383,14 @@ image(out);
         .get("image_url")
         .and_then(Value::as_str)
         .expect("image helper should emit an input_image item with image_url");
-    assert!(emitted_image_url.starts_with("data:image/png;base64,"));
+    assert!(emitted_image_url.starts_with("data:image/jpeg;base64,"));
     let (_, emitted_image_base64) = emitted_image_url
         .split_once(',')
         .expect("emitted image should contain a data URL prefix");
     let emitted_image_bytes = BASE64_STANDARD.decode(emitted_image_base64)?;
-    assert_eq!(emitted_image_bytes, image_bytes);
-    let mut decoder = ImageReader::with_format(Cursor::new(&emitted_image_bytes), ImageFormat::Png)
+    let decoder = ImageReader::with_format(Cursor::new(&emitted_image_bytes), ImageFormat::Jpeg)
         .into_decoder()?;
-    assert_eq!(
-        (
-            decoder.dimensions(),
-            decoder.orientation()?,
-            decoder.exif_metadata()?
-        ),
-        ((2, 1), Orientation::Rotate90, Some(rotate_90_exif))
-    );
+    assert_eq!(decoder.dimensions(), (1, 2));
     assert_eq!(
         items[1].get("detail").and_then(Value::as_str),
         Some("original")
@@ -8869,7 +8860,7 @@ text(JSON.stringify(tool));
         parsed,
         serde_json::json!({
             "name": "view_image",
-            "description": "View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.\n\nexec tool declaration:\n```ts\ndeclare const tools: { view_image(args: {\n  // Local filesystem path to an image file.\n  path: string;\n}): Promise<{\n  // Image detail hint returned by view_image. Returns `high` for default resized behavior or `original` when original resolution is preserved.\n  detail: \"high\" | \"original\";\n  // Data URL for the loaded image.\n  image_url: string;\n}>; };\n```",
+            "description": "View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.\n\nexec tool declaration:\n```ts\ndeclare const tools: { view_image(args: {\n  // Local filesystem path to an image file.\n  path: string;\n}): Promise<{\n  // Model image detail hint, either `high` or `original`.\n  detail: \"high\" | \"original\";\n  // Data URL for the loaded image.\n  image_url: string;\n}>; };\n```",
         })
     );
 

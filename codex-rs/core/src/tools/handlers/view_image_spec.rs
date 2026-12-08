@@ -24,7 +24,7 @@ pub fn create_view_image_tool(options: ViewImageToolOptions) -> ToolSpec {
             JsonSchema::string_enum(
                 vec![json!("high"), json!("original")],
                 Some(
-                    "Image detail level. Defaults to `high`; use `original` to preserve exact resolution.".to_string(),
+                    "Model image detail, defaults to `high`. Both settings limit the image to 1024 pixels on the longest side.".to_string(),
                 ),
             ),
         );
@@ -63,7 +63,7 @@ fn view_image_output_schema(options: ViewImageToolOptions) -> Value {
         schema["properties"]["detail"] = json!({
             "type": "string",
             "enum": ["high", "original"],
-            "description": "Image detail hint returned by view_image. Returns `high` for default resized behavior or `original` when original resolution is preserved."
+            "description": "Model image detail hint, either `high` or `original`."
         });
         schema["required"] = json!(["image_url", "detail"]);
     }

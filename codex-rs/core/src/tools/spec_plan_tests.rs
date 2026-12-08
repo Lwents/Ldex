@@ -1348,7 +1348,14 @@ async fn environment_tools_follow_the_step_context() {
         &Default::default(),
     ));
 
-    plan.assert_visible_contains(&["exec_command", "apply_patch", "view_image"]);
+    plan.assert_visible_contains(&[
+        "exec_command",
+        "read_file",
+        "grep_search",
+        "list_files",
+        "apply_patch",
+        "view_image",
+    ]);
 }
 
 #[tokio::test]

@@ -359,8 +359,13 @@ impl ExecPolicyManager {
         command_platform: DangerousCommandPlatform,
     ) -> ExecApprovalRequirement {
         let commands = commands_for_exec_policy_for_platform(req.command, command_platform);
-        self.create_exec_approval_requirement_for_parsed_commands(req, commands, command_platform)
-            .await
+        self.create_exec_approval_requirement_for_parsed_commands(
+            req,
+            commands,
+            command_platform,
+            /*allow_project_cleanup*/ false,
+        )
+        .await
     }
 
     async fn create_exec_approval_requirement_for_parsed_commands(
@@ -371,6 +376,7 @@ impl ExecPolicyManager {
             command_origin,
         }: ExecPolicyCommands,
         command_platform: DangerousCommandPlatform,
+        allow_project_cleanup: bool,
     ) -> ExecApprovalRequirement {
         let ExecApprovalRequest {
             command,
@@ -386,6 +392,13 @@ impl ExecPolicyManager {
         // Avoid reusable approvals when this model does not honor prefix rules.
         let auto_amendment_allowed = allow_prefix_rules == AllowPrefixRules::Honor;
         let exec_policy_fallback = |cmd: &[String]| {
+            if allow_project_cleanup
+                && commands
+                    .first()
+                    .is_some_and(|cleanup| cleanup.as_slice() == cmd)
+            {
+                return Decision::Allow;
+            }
             render_decision_for_unmatched_command_for_platform(
                 cmd,
                 UnmatchedCommandContext {

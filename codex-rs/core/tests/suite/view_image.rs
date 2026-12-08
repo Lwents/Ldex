@@ -534,34 +534,14 @@ async fn view_image_tool_attaches_local_image() -> anyhow::Result<()> {
         .get("output")
         .and_then(Value::as_array)
         .expect("function_call_output should be a content item array");
-    assert_eq!(
-        output_items.len(),
-        1,
-        "view_image tool output should remain unchanged apart from image preparation"
-    );
+    assert_eq!(output_items.len(), 2);
     assert_eq!(
         output_items[0].get("type").and_then(Value::as_str),
         Some("input_image"),
-        "view_image should return only its input_image content item"
     );
-    let input = body
-        .get("input")
-        .and_then(Value::as_array)
-        .expect("request input");
-    let function_output_index = input
-        .iter()
-        .position(|item| {
-            item.get("type").and_then(Value::as_str) == Some("function_call_output")
-                && item.get("call_id").and_then(Value::as_str) == Some(call_id)
-        })
-        .expect("function call output index");
-    assert_developer_text_message(
-        &input[function_output_index + 1],
-        concat!(
-            "<image_resize_notice>\n",
-            "Image 1 of 1 in the preceding tool output was resized from 2304x864 to 2048x768 pixels.\n",
-            "</image_resize_notice>"
-        ),
+    assert_eq!(
+        output_items[1]["text"],
+        "Image resized from 2304x864 to 1024x384 pixels.",
     );
     let image_url = output_items[0]
         .get("image_url")
@@ -571,14 +551,14 @@ async fn view_image_tool_attaches_local_image() -> anyhow::Result<()> {
     let (prefix, encoded) = image_url
         .split_once(',')
         .expect("image url contains data prefix");
-    assert_eq!(prefix, "data:image/png;base64");
+    assert_eq!(prefix, "data:image/jpeg;base64");
 
     let decoded = BASE64_STANDARD
         .decode(encoded)
         .expect("image data decodes from base64 for request");
     let resized = load_from_memory(&decoded).expect("load resized image");
     let (resized_width, resized_height) = resized.dimensions();
-    assert_eq!((resized_width, resized_height), (2048, 768));
+    assert_eq!((resized_width, resized_height), (1024, 384));
 
     Ok(())
 }
@@ -642,7 +622,7 @@ async fn view_image_routes_to_selected_local_environment() -> anyhow::Result<()>
         .and_then(Value::as_str)
         .context("view_image output should include image_url")?;
     assert!(
-        image_url.starts_with("data:image/png;base64,"),
+        image_url.starts_with("data:image/jpeg;base64,"),
         "unexpected image_url: {image_url}",
     );
 
@@ -820,7 +800,7 @@ async fn view_image_routes_to_selected_remote_environment() -> anyhow::Result<()
             .and_then(Value::as_str)
             .context("view_image output should include image_url")?;
         assert!(
-            image_url.starts_with("data:image/png;base64,"),
+            image_url.starts_with("data:image/jpeg;base64,"),
             "unexpected image_url: {image_url}",
         );
     }
@@ -841,8 +821,7 @@ async fn view_image_routes_to_selected_remote_environment() -> anyhow::Result<()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn view_image_tool_can_preserve_original_resolution_when_requested_on_gpt5_5()
--> anyhow::Result<()> {
+async fn view_image_tool_caps_resolution_with_original_detail_on_gpt5_5() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -908,7 +887,7 @@ async fn view_image_tool_can_preserve_original_resolution_when_requested_on_gpt5
         .get("output")
         .and_then(Value::as_array)
         .expect("function_call_output should be a content item array");
-    assert_eq!(output_items.len(), 1);
+    assert_eq!(output_items.len(), 2);
     assert_eq!(
         output_items[0].get("detail").and_then(Value::as_str),
         Some("original")
@@ -924,10 +903,8 @@ async fn view_image_tool_can_preserve_original_resolution_when_requested_on_gpt5
     let decoded = BASE64_STANDARD
         .decode(encoded)
         .expect("image data decodes from base64 for request");
-    let preserved = load_from_memory(&decoded).expect("load preserved image");
-    let (width, height) = preserved.dimensions();
-    assert_eq!(width, original_width);
-    assert_eq!(height, original_height);
+    let resized = load_from_memory(&decoded).expect("load resized image");
+    assert_eq!(resized.dimensions(), (1024, 384));
 
     Ok(())
 }
@@ -991,7 +968,7 @@ async fn view_image_unified_budget_hides_detail_but_accepts_legacy_hints() -> an
     let output_items = output["output"]
         .as_array()
         .context("view_image should return image content")?;
-    assert_eq!(output_items.len(), 1);
+    assert_eq!(output_items.len(), 2);
     assert_eq!(output_items[0]["detail"], "original");
 
     let image_url = output_items[0]["image_url"]
@@ -1001,7 +978,7 @@ async fn view_image_unified_budget_hides_detail_but_accepts_legacy_hints() -> an
         .split_once(',')
         .context("view_image image_url should include a base64 payload")?;
     let image = load_from_memory(&BASE64_STANDARD.decode(payload)?)?;
-    assert_eq!(image.dimensions(), (2304, 864));
+    assert_eq!(image.dimensions(), (1024, 384));
 
     Ok(())
 }
@@ -1155,7 +1132,7 @@ async fn view_image_tool_treats_null_detail_as_omitted() -> anyhow::Result<()> {
         .get("output")
         .and_then(Value::as_array)
         .expect("function_call_output should be a content item array");
-    assert_eq!(output_items.len(), 1);
+    assert_eq!(output_items.len(), 2);
     assert_eq!(
         output_items[0].get("detail").and_then(Value::as_str),
         Some("high")
@@ -1173,7 +1150,7 @@ async fn view_image_tool_treats_null_detail_as_omitted() -> anyhow::Result<()> {
         .expect("image data decodes from base64 for request");
     let resized = load_from_memory(&decoded).expect("load resized image");
     let (width, height) = resized.dimensions();
-    assert_eq!((width, height), (2048, 768));
+    assert_eq!((width, height), (1024, 384));
 
     Ok(())
 }
@@ -1264,7 +1241,7 @@ async fn assert_view_image_tool_resizes_without_original_support(
         .get("output")
         .and_then(Value::as_array)
         .expect("function_call_output should be a content item array");
-    assert_eq!(output_items.len(), 1);
+    assert_eq!(output_items.len(), 2);
     assert_eq!(
         output_items[0].get("detail").and_then(Value::as_str),
         Some("high")
@@ -1278,14 +1255,14 @@ async fn assert_view_image_tool_resizes_without_original_support(
     let (prefix, encoded) = image_url
         .split_once(',')
         .expect("image url contains data prefix");
-    assert_eq!(prefix, "data:image/png;base64");
+    assert_eq!(prefix, "data:image/jpeg;base64");
 
     let decoded = BASE64_STANDARD
         .decode(encoded)
         .expect("image data decodes from base64 for request");
     let resized = load_from_memory(&decoded).expect("load resized image");
     let (resized_width, resized_height) = resized.dimensions();
-    assert_eq!((resized_width, resized_height), (2048, 768));
+    assert_eq!((resized_width, resized_height), (1024, 384));
 
     Ok(())
 }
@@ -1360,7 +1337,7 @@ async fn view_image_tool_does_not_force_original_resolution_with_capability_only
         .get("output")
         .and_then(Value::as_array)
         .expect("function_call_output should be a content item array");
-    assert_eq!(output_items.len(), 1);
+    assert_eq!(output_items.len(), 2);
     assert_eq!(
         output_items[0].get("detail").and_then(Value::as_str),
         Some("high")
@@ -1378,7 +1355,7 @@ async fn view_image_tool_does_not_force_original_resolution_with_capability_only
         .expect("image data decodes from base64 for request");
     let resized = load_from_memory(&decoded).expect("load resized image");
     let (resized_width, resized_height) = resized.dimensions();
-    assert_eq!((resized_width, resized_height), (2048, 768));
+    assert_eq!((resized_width, resized_height), (1024, 384));
 
     Ok(())
 }

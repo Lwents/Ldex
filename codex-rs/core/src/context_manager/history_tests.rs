@@ -4281,3 +4281,35 @@ fn text_only_items_count_decoded_content() {
 
     assert_eq!(estimated, "Hello, \"world\"!\nこんにちは".len() as i64);
 }
+#[test]
+fn consumed_view_image_is_replaced_in_prompt_history() {
+    let decode =
+        |value| ResponseItemEnvelope::new(serde_json::from_value(value).expect("history item"));
+    let mut items = vec![
+        decode(serde_json::json!({
+            "type": "function_call", "name": "view_image", "call_id": "view", "arguments": "{}"
+        })),
+        decode(serde_json::json!({
+            "type": "function_call_output", "call_id": "view",
+            "output": [{"type": "input_image", "image_url": "data:image/jpeg;base64,AAA="}]
+        })),
+    ];
+    replace_inspected_tool_images(&mut items);
+    assert!(matches!(
+        &items[1].item,
+        ResponseItem::FunctionCallOutput { output, .. }
+            if matches!(output.content_items(), Some([FunctionCallOutputContentItem::InputImage { .. }]))
+    ));
+
+    items.push(decode(serde_json::json!({
+        "type": "message", "role": "assistant",
+        "content": [{"type": "output_text", "text": "I inspected the image."}]
+    })));
+    replace_inspected_tool_images(&mut items);
+    assert!(matches!(
+        &items[1].item,
+        ResponseItem::FunctionCallOutput { output, .. }
+            if matches!(output.content_items(), Some([FunctionCallOutputContentItem::InputText { text }])
+                if text == "[image inspected]")
+    ));
+}

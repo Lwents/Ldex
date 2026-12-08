@@ -1,6 +1,7 @@
 use codex_code_mode::CodeModeToolResult;
 use codex_exec_server::GetMetadataOptions;
 use codex_exec_server::ReadFileOptions;
+use codex_features::Feature;
 use codex_protocol::items::ImageViewItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::DEFAULT_IMAGE_DETAIL;
@@ -13,12 +14,19 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::openai_models::InputModality;
 use codex_utils_image::MAX_SANITIZED_IMAGE_BYTES;
 use codex_utils_image::PromptImageDecoder;
+use codex_utils_image::PromptImageMode;
+use codex_utils_image::PromptImageResizeLimits;
 use codex_utils_image::data_url_from_bytes;
+use codex_utils_image::load_for_prompt_bytes_with_decoder;
+use image::ImageDecoder;
+use image::ImageReader;
+use image::codecs::jpeg::JpegEncoder;
 use serde::Deserialize;
+use std::io::Cursor;
+use std::path::Path;
 
 use crate::function_tool::FunctionCallError;
 use crate::image_preparation::ImagePreparationMode;
-use crate::image_preparation::resize_image;
 use crate::original_image_detail::can_request_original_image_detail;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
@@ -62,6 +70,8 @@ const VIEW_IMAGE_UNSUPPORTED_MESSAGE: &str =
     "view_image is not allowed because you do not support image inputs";
 const VIEW_IMAGE_INVALID_MESSAGE: &str =
     "unable to process image: invalid or unsupported image data";
+const VIEW_IMAGE_MAX_DIMENSION: u32 = 1024;
+const VIEW_IMAGE_JPEG_QUALITY: u8 = 75;
 
 #[derive(Deserialize)]
 struct ViewImageArgs {
@@ -171,10 +181,9 @@ impl ViewImageHandler {
             &turn.config.features,
             &step_context.settings.model_info,
         );
-        let sanitize = mode.decoder == PromptImageDecoder::Sanitizer;
         let invalid_image =
             || FunctionCallError::RespondToModel(VIEW_IMAGE_INVALID_MESSAGE.to_string());
-        if sanitize && metadata.size > MAX_SANITIZED_IMAGE_BYTES as u64 {
+        if metadata.size > MAX_SANITIZED_IMAGE_BYTES as u64 {
             return Err(invalid_image());
         }
         let file_bytes = fs
@@ -185,10 +194,7 @@ impl ViewImageHandler {
                     "unable to read image at `{model_visible_path}`: {error}"
                 ))
             })?;
-        // Validate before passing the image to Code Mode or history.
-        if !sanitize {
-            image::load_from_memory(&file_bytes).map_err(|_| invalid_image())?;
-        } else if file_bytes.len() > MAX_SANITIZED_IMAGE_BYTES {
+        if file_bytes.len() > MAX_SANITIZED_IMAGE_BYTES {
             return Err(invalid_image());
         }
 
@@ -202,12 +208,10 @@ impl ViewImageHandler {
             DEFAULT_IMAGE_DETAIL
         };
 
-        // Return the original so history can resize it and report the change to the model.
-        let image_url = data_url_from_bytes("application/octet-stream", &file_bytes);
-        if sanitize {
-            // Check the image now so view_image can report an error before returning it.
-            resize_image(&image_url, &mut Some(image_detail), mode).map_err(|_| invalid_image())?;
-        }
+        let (image_url, resize_notice) =
+            tokio::task::spawn_blocking(move || prepare_view_image(file_bytes, mode.decoder))
+                .await
+                .map_err(|_| invalid_image())??;
 
         let item = TurnItem::ImageView(ImageViewItem {
             id: call_id.into(),
@@ -218,10 +222,54 @@ impl ViewImageHandler {
 
         Ok(boxed_tool_output(ViewImageOutput {
             image_url,
+            resize_notice: resize_notice
+                .filter(|_| turn.config.features.enabled(Feature::ImageResizeNotice)),
             image_detail,
             unified_image_budget: self.options.unified_image_budget,
         }))
     }
+}
+
+fn prepare_view_image(
+    bytes: Vec<u8>,
+    decoder: PromptImageDecoder,
+) -> Result<(String, Option<String>), FunctionCallError> {
+    let invalid_image =
+        || FunctionCallError::RespondToModel(VIEW_IMAGE_INVALID_MESSAGE.to_string());
+    let mode = PromptImageMode::ResizeWithLimits(PromptImageResizeLimits {
+        max_dimension: VIEW_IMAGE_MAX_DIMENSION,
+        max_patches: usize::MAX,
+    });
+    let prepared =
+        load_for_prompt_bytes_with_decoder(Path::new("<view_image>"), bytes, mode, decoder)
+            .map_err(|_| invalid_image())?;
+    let mut decoder = ImageReader::new(Cursor::new(prepared.bytes.as_slice()))
+        .with_guessed_format()
+        .map_err(|_| invalid_image())?
+        .into_decoder()
+        .map_err(|_| invalid_image())?;
+    let orientation = decoder.orientation().map_err(|_| invalid_image())?;
+    let mut pixels = image::DynamicImage::from_decoder(decoder).map_err(|_| invalid_image())?;
+    pixels.apply_orientation(orientation);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, VIEW_IMAGE_JPEG_QUALITY)
+        .encode(
+            pixels.to_rgb8().as_raw(),
+            pixels.width(),
+            pixels.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|_| invalid_image())?;
+    let (source_width, source_height) = (prepared.source_width, prepared.source_height);
+    let resized = source_width != prepared.width || source_height != prepared.height;
+    let resize_notice = resized.then(|| {
+        format!(
+            "Image resized from {source_width}x{source_height} to {}x{} pixels.",
+            pixels.width(),
+            pixels.height(),
+        )
+    });
+    Ok((data_url_from_bytes("image/jpeg", &jpeg), resize_notice))
 }
 
 impl CoreToolRuntime for ViewImageHandler {
@@ -239,6 +287,7 @@ impl CoreToolRuntime for ViewImageHandler {
 
 pub struct ViewImageOutput {
     image_url: String,
+    resize_notice: Option<String>,
     image_detail: ImageDetail,
     unified_image_budget: bool,
 }
@@ -253,15 +302,17 @@ impl ToolOutput for ViewImageOutput {
     }
 
     fn to_response_item(&self, call_id: &str, _payload: &ToolPayload) -> ResponseInputItem {
-        let body =
-            FunctionCallOutputBody::ContentItems(vec![FunctionCallOutputContentItem::InputImage {
-                image: ImageReference::Inline {
-                    image_url: self.image_url.clone(),
-                },
-                detail: Some(self.image_detail),
-            }]);
+        let mut parts = vec![FunctionCallOutputContentItem::InputImage {
+            image: ImageReference::Inline {
+                image_url: self.image_url.clone(),
+            },
+            detail: Some(self.image_detail),
+        }];
+        if let Some(text) = &self.resize_notice {
+            parts.push(FunctionCallOutputContentItem::InputText { text: text.clone() });
+        }
         let output = FunctionCallOutputPayload {
-            body,
+            body: FunctionCallOutputBody::ContentItems(parts),
             success: Some(true),
         };
 
@@ -349,6 +400,7 @@ mod tests {
     fn log_preview_omits_image_data() {
         let output = ViewImageOutput {
             image_url: "data:image/png;base64,AAA".to_string(),
+            resize_notice: None,
             image_detail: DEFAULT_IMAGE_DETAIL,
             unified_image_budget: false,
         };
@@ -360,6 +412,7 @@ mod tests {
     fn code_mode_result_returns_image_url_object() {
         let output = ViewImageOutput {
             image_url: "data:image/png;base64,AAA".to_string(),
+            resize_notice: None,
             image_detail: DEFAULT_IMAGE_DETAIL,
             unified_image_budget: false,
         };

@@ -172,7 +172,7 @@ pub fn load_for_prompt_bytes(
     load_for_prompt_bytes_with_decoder(path, file_bytes, mode, PromptImageDecoder::Legacy)
 }
 
-fn load_for_prompt_bytes_with_decoder(
+pub fn load_for_prompt_bytes_with_decoder(
     path: &Path,
     mut file_bytes: Vec<u8>,
     mode: PromptImageMode,

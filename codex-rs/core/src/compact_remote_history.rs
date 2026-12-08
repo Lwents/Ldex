@@ -115,6 +115,7 @@ pub(crate) fn trim_function_call_history_to_fit_context_window(
     context_window: Option<i64>,
     base_instructions: &BaseInstructions,
 ) -> (usize, i64) {
+    history.project_inspected_tool_images();
     let Some(context_window) = context_window else {
         return (0, 0);
     };

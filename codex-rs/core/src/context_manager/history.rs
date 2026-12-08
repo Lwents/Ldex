@@ -65,6 +65,7 @@ use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::models::ImageReference;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::models::VIEW_IMAGE_TOOL_NAME;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::TokenUsage;
@@ -971,6 +972,11 @@ impl ContextManager {
         );
     }
 
+    pub(crate) fn project_inspected_tool_images(&mut self) {
+        let items = Arc::make_mut(&mut self.items);
+        replace_inspected_tool_images(items);
+    }
+
     /// Iterates over raw response items without exposing their history envelopes.
     pub(crate) fn raw_items(
         &self,
@@ -1401,6 +1407,8 @@ impl ContextManager {
         // Paired outputs must have a corresponding call; named external outputs stand alone.
         normalize::remove_orphan_outputs(items);
 
+        replace_inspected_tool_images(items);
+
         // strip images when model does not support them
         normalize::strip_images_when_unsupported(input_modalities, items);
 
@@ -1821,6 +1829,77 @@ fn estimate_function_output_bytes(
                 }
             })
             .fold(0i64, i64::saturating_add),
+    }
+}
+
+fn replace_inspected_tool_images(items: &mut [ResponseItemEnvelope]) {
+    // Tool results are recorded after their sampling response. Once the next
+    // response has produced model output, only the inspection marker is needed.
+    let Some(boundary) = items
+        .iter()
+        .rposition(|entry| is_model_generated_item(&entry.item))
+    else {
+        return;
+    };
+    let mut inspection_calls = BTreeSet::new();
+    for entry in &mut items[..boundary] {
+        let output = match &mut entry.item {
+            ResponseItem::FunctionCall {
+                call_id,
+                name,
+                namespace,
+                ..
+            } if matches!(
+                name.as_str(),
+                VIEW_IMAGE_TOOL_NAME
+                    | codex_code_mode::PUBLIC_TOOL_NAME
+                    | codex_code_mode::WAIT_TOOL_NAME
+            ) && namespace
+                .as_deref()
+                .is_none_or(|ns| ns == DEFAULT_FUNCTION_NAMESPACE) =>
+            {
+                inspection_calls.insert(call_id.clone());
+                continue;
+            }
+            ResponseItem::CustomToolCall {
+                call_id,
+                name,
+                namespace,
+                ..
+            } if matches!(
+                name.as_str(),
+                codex_code_mode::PUBLIC_TOOL_NAME | codex_code_mode::WAIT_TOOL_NAME
+            ) && namespace
+                .as_deref()
+                .is_none_or(|ns| ns == DEFAULT_FUNCTION_NAMESPACE) =>
+            {
+                inspection_calls.insert(call_id.clone());
+                continue;
+            }
+            ResponseItem::FunctionCallOutput {
+                call_id: Some(call_id),
+                output,
+                ..
+            }
+            | ResponseItem::CustomToolCallOutput {
+                call_id, output, ..
+            } if inspection_calls.contains(call_id.as_str()) => output,
+            _ => continue,
+        };
+        if let Some(parts) = output.content_items_mut() {
+            let mut replaced = false;
+            for part in parts {
+                if matches!(part, FunctionCallOutputContentItem::InputImage { .. }) {
+                    *part = FunctionCallOutputContentItem::InputText {
+                        text: "[image inspected]".into(),
+                    };
+                    replaced = true;
+                }
+            }
+            if replaced && let Some(metadata) = &mut entry.metadata {
+                metadata.image_replay_sources.clear();
+            }
+        }
     }
 }
 
